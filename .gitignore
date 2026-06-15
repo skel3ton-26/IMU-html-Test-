@@ -1,0 +1,10 @@
+# PlatformIO build files
+.pio/
+
+# SSL certificates
+.server.pem
+
+# Local settings and IDE cache
+.vscode/
+*.local
+*.log

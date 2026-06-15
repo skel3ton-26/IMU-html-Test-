@@ -1,0 +1,1458 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dental IMU — Firmware Test Console</title>
+    <meta name="description" content="Test console for Dental Handpiece IMU firmware. Connect via BLE or run in demo mode.">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <style>
+        /* ================================================================
+           DESIGN TOKENS
+           ================================================================ */
+        :root {
+            --font: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+
+            /* Light screen palette */
+            --lt-bg: #f6f8fa;
+            --lt-card: #ffffff;
+            --lt-border: #e2e6ea;
+            --lt-text: #1a1d21;
+            --lt-text2: #5a6270;
+            --lt-text3: #8b95a2;
+
+            /* Dark screen palette */
+            --dk-bg: #0b0e13;
+            --dk-card: #161b22;
+            --dk-border: #2a3140;
+            --dk-text: #e6edf3;
+            --dk-text2: #8b949e;
+            --dk-text3: #484f58;
+
+            /* Accent colours */
+            --green: #1a7f37;
+            --green-bright: #2da44e;
+            --green-light: #dafbe1;
+            --green-glow: rgba(45, 164, 78, 0.15);
+            --orange: #d29922;
+            --orange-light: #fff8c5;
+            --red: #cf222e;
+            --red-light: #ffebe9;
+            --red-glow: rgba(207, 34, 46, 0.12);
+            --blue: #0969da;
+            --blue-light: #ddf4ff;
+        }
+
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+
+        body {
+            font-family: var(--font);
+            background: #111318;
+            color: #c9d1d9;
+            min-height: 100vh;
+            overflow-x: hidden;
+        }
+
+        /* ================================================================
+           TOP BAR
+           ================================================================ */
+        .top-bar {
+            position: sticky; top: 0; z-index: 100;
+            display: flex; align-items: center; justify-content: space-between;
+            padding: 12px 24px;
+            background: rgba(11, 14, 19, 0.85);
+            backdrop-filter: blur(16px);
+            border-bottom: 1px solid var(--dk-border);
+        }
+        .top-bar h1 {
+            font-size: 15px; font-weight: 700; color: #e6edf3;
+            display: flex; align-items: center; gap: 8px;
+        }
+        .top-bar h1 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green-bright); }
+        .mode-toggle {
+            display: flex; gap: 4px; background: var(--dk-card); border-radius: 8px; padding: 3px;
+            border: 1px solid var(--dk-border);
+        }
+        .mode-btn {
+            padding: 6px 14px; border-radius: 6px; border: none; cursor: pointer;
+            font-family: var(--font); font-size: 12px; font-weight: 600;
+            background: transparent; color: var(--dk-text2); transition: all .2s;
+        }
+        .mode-btn.active { background: var(--green-bright); color: #fff; }
+        .ble-status {
+            display: flex; align-items: center; gap: 6px;
+            font-size: 12px; color: var(--dk-text2); font-weight: 500;
+        }
+        .ble-status .indicator {
+            width: 8px; height: 8px; border-radius: 50%;
+            background: var(--dk-text3);
+            transition: background .3s;
+        }
+        .ble-status .indicator.connected { background: var(--green-bright); animation: pulse-dot 2s infinite; }
+        @keyframes pulse-dot {
+            0%,100% { box-shadow: 0 0 0 0 rgba(45,164,78,.4); }
+            50% { box-shadow: 0 0 0 6px rgba(45,164,78,0); }
+        }
+
+        /* ================================================================
+           4-SCREEN GRID LAYOUT
+           ================================================================ */
+        .screens-container {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 20px;
+            padding: 24px;
+            max-width: 1600px;
+            margin: 0 auto;
+        }
+        @media (max-width: 1200px) { .screens-container { grid-template-columns: repeat(2, 1fr); } }
+        @media (max-width: 640px) { .screens-container { grid-template-columns: 1fr; } }
+
+        .screen-column {
+            display: flex; flex-direction: column; gap: 8px;
+        }
+        .screen-label {
+            font-size: 12px; font-weight: 600; color: var(--dk-text2);
+            display: flex; align-items: center; gap: 6px;
+            padding: 0 4px;
+        }
+        .screen-label svg { width: 14px; height: 14px; fill: var(--dk-text3); }
+
+        /* ================================================================
+           PHONE FRAME
+           ================================================================ */
+        .phone {
+            width: 100%;
+            aspect-ratio: 9 / 19.5;
+            max-height: 780px;
+            border-radius: 32px;
+            border: 6px solid #2a2d32;
+            overflow: hidden;
+            position: relative;
+            box-shadow: 0 8px 32px rgba(0,0,0,.4), inset 0 0 0 1px rgba(255,255,255,.04);
+        }
+        .phone::before {
+            content: ''; position: absolute; top: 0; left: 50%; transform: translateX(-50%);
+            width: 120px; height: 24px; background: #2a2d32;
+            border-bottom-left-radius: 14px; border-bottom-right-radius: 14px;
+            z-index: 10;
+        }
+        .phone-viewport {
+            width: 100%; height: 100%;
+            display: flex; flex-direction: column;
+            overflow-y: auto; overflow-x: hidden;
+        }
+
+        /* Light-themed phone */
+        .phone.light { background: var(--lt-bg); }
+        .phone.light .phone-viewport { color: var(--lt-text); }
+        /* Dark-themed phone */
+        .phone.dark { background: var(--dk-bg); }
+        .phone.dark .phone-viewport { color: var(--dk-text); }
+
+        /* ================================================================
+           SCREEN 1 — CONNECT (light)
+           ================================================================ */
+        .connect-content { padding: 48px 20px 20px; flex: 1; display: flex; flex-direction: column; }
+        .connect-content .app-title {
+            font-size: 16px; font-weight: 800; color: var(--green);
+            margin-bottom: 28px;
+        }
+        .bt-area {
+            display: flex; flex-direction: column; align-items: center;
+            margin-bottom: 20px;
+        }
+        .bt-icon-ring {
+            width: 80px; height: 80px; border-radius: 50%;
+            background: var(--lt-card); border: 2px solid var(--lt-border);
+            display: flex; align-items: center; justify-content: center;
+            position: relative;
+            box-shadow: 0 2px 12px rgba(0,0,0,.06);
+        }
+        .bt-icon-ring svg { width: 32px; height: 32px; fill: var(--green); }
+        .bt-pulse-ring {
+            position: absolute; width: 80px; height: 80px; border-radius: 50%;
+            border: 2px solid var(--green-bright);
+            opacity: 0; animation: bt-pulse 2s infinite ease-out;
+        }
+        .bt-pulse-ring:nth-child(2) { animation-delay: 1s; }
+        @keyframes bt-pulse {
+            0% { transform: scale(1); opacity: .5; }
+            100% { transform: scale(1.8); opacity: 0; }
+        }
+        .bt-area h2 { font-size: 20px; font-weight: 700; margin-top: 16px; color: var(--lt-text); }
+        .bt-area p { font-size: 13px; color: var(--lt-text2); text-align: center; margin-top: 6px; line-height: 1.5; padding: 0 12px; }
+
+        .btn-scan {
+            width: 100%; padding: 12px; border: none; border-radius: 20px;
+            background: var(--green-bright); color: #fff;
+            font-family: var(--font); font-size: 14px; font-weight: 700;
+            cursor: pointer; margin-top: 16px;
+            display: flex; align-items: center; justify-content: center; gap: 8px;
+            transition: background .2s;
+        }
+        .btn-scan:hover { background: var(--green); }
+        .btn-scan svg { width: 16px; height: 16px; fill: currentColor; }
+
+        .device-section-label {
+            font-size: 10px; font-weight: 700; letter-spacing: 1.2px;
+            color: var(--lt-text3); margin-top: 20px; margin-bottom: 8px;
+        }
+        .device-row {
+            display: flex; align-items: center; justify-content: space-between;
+            background: var(--lt-card); border: 1px solid var(--lt-border);
+            border-radius: 12px; padding: 14px 16px;
+            margin-bottom: 8px; cursor: pointer;
+            transition: background .15s;
+        }
+        .device-row:hover { background: #f0f3f6; }
+        .device-row.disabled { opacity: .45; cursor: default; }
+        .device-row.disabled:hover { background: var(--lt-card); }
+        .dev-left { display: flex; align-items: center; gap: 12px; }
+        .dev-left svg { width: 20px; height: 20px; fill: var(--green-bright); }
+        .device-row.disabled .dev-left svg { fill: var(--lt-text3); }
+        .dev-name { font-size: 14px; font-weight: 700; color: var(--lt-text); }
+        .dev-sub { font-size: 11px; font-weight: 600; color: var(--green-bright); }
+        .device-row.disabled .dev-sub { color: var(--lt-text3); }
+        .dev-rssi { font-size: 12px; color: var(--lt-text2); }
+
+        .footer-hint {
+            margin-top: auto; text-align: center; font-size: 11px;
+            color: var(--lt-text3); display: flex; align-items: center;
+            justify-content: center; gap: 6px; padding: 12px 0;
+        }
+        .footer-hint svg { width: 14px; height: 14px; fill: var(--lt-text3); }
+
+        /* ================================================================
+           SCREEN 2 — CALIBRATION (light)
+           ================================================================ */
+        .calibration-content { padding: 48px 20px 20px; flex: 1; display: flex; flex-direction: column; align-items: center; }
+        .badge-imu {
+            display: inline-flex; align-items: center; gap: 8px;
+            background: var(--lt-card); border: 1px solid var(--lt-border);
+            border-radius: 14px; padding: 5px 12px;
+            font-size: 11px; font-weight: 700; color: var(--lt-text2);
+            align-self: flex-start;
+        }
+        .badge-imu .bdot { width: 7px; height: 7px; border-radius: 50%; background: var(--green-bright); }
+        .cal-title { font-size: 22px; font-weight: 700; margin-top: 16px; color: var(--lt-text); text-align: center; }
+        .cal-desc { font-size: 13px; color: var(--lt-text2); text-align: center; margin-top: 8px; line-height: 1.5; padding: 0 8px; }
+
+        .cal-canvas-wrap {
+            width: 220px; height: 220px; margin: 28px auto;
+            position: relative;
+        }
+        .cal-canvas-wrap canvas {
+            width: 100%; height: 100%;
+            border-radius: 50%;
+            border: 1px solid var(--lt-border);
+            background: #f0f4f0;
+        }
+
+        .btn-home {
+            width: 100%; padding: 14px; border: none; border-radius: 20px;
+            background: var(--green-bright); color: #fff;
+            font-family: var(--font); font-size: 14px; font-weight: 700;
+            cursor: pointer; margin-top: auto;
+            transition: background .2s;
+        }
+        .btn-home:hover { background: var(--green); }
+        .btn-cancel {
+            background: none; border: none; color: var(--lt-text2);
+            font-family: var(--font); font-size: 14px; font-weight: 500;
+            cursor: pointer; margin-top: 12px; padding: 8px;
+        }
+
+        /* ================================================================
+           SCREEN 3 — MONITOR (dark)
+           ================================================================ */
+        .monitor-content { padding: 48px 16px 16px; flex: 1; display: flex; flex-direction: column; }
+        .monitor-top { display: flex; justify-content: space-between; align-items: center; }
+        .badge-dk {
+            display: inline-flex; align-items: center; gap: 8px;
+            background: var(--dk-card); border: 1px solid var(--dk-border);
+            border-radius: 14px; padding: 5px 12px;
+            font-size: 10px; font-weight: 700; color: var(--dk-text2);
+        }
+        .badge-dk .bdot { width: 7px; height: 7px; border-radius: 50%; background: var(--green-bright); }
+        .badge-drilling {
+            display: none; align-items: center; gap: 6px;
+            background: var(--red-glow); border: 1px solid var(--red);
+            border-radius: 12px; padding: 4px 10px;
+            font-size: 10px; font-weight: 700; color: var(--red);
+        }
+        .badge-drilling.visible { display: inline-flex; }
+        .badge-drilling svg { width: 12px; height: 12px; fill: var(--red); }
+
+        .alignment-label {
+            text-align: center; font-size: 10px; font-weight: 700;
+            letter-spacing: 2px; color: var(--dk-text3); margin-top: 16px;
+        }
+
+        .monitor-canvas-wrap {
+            width: 220px; height: 220px;
+            margin: 16px auto; position: relative;
+        }
+        .monitor-canvas-wrap canvas {
+            width: 100%; height: 100%;
+            border-radius: 50%;
+        }
+
+        .dev-cards { display: flex; gap: 12px; width: 100%; margin-top: 12px; }
+        .dev-card {
+            flex: 1; text-align: center;
+            background: var(--dk-card); border: 1px solid var(--dk-border);
+            border-radius: 12px; padding: 14px 8px;
+        }
+        .dev-card .dlabel {
+            font-size: 10px; font-weight: 700; letter-spacing: 1px;
+            color: var(--dk-text2); margin-bottom: 4px;
+        }
+        .dev-card .dvalue { font-size: 20px; font-weight: 700; color: var(--dk-text); }
+
+        .dsp-panel {
+            background: var(--dk-card); border: 1px solid var(--dk-border);
+            border-radius: 12px; padding: 14px; margin-top: 16px; width: 100%;
+        }
+        .dsp-title {
+            font-size: 10px; font-weight: 700; letter-spacing: 1px;
+            color: var(--dk-text3); margin-bottom: 10px;
+        }
+        .dsp-row {
+            display: flex; justify-content: space-between; align-items: center;
+            padding: 6px 0;
+        }
+        .dsp-row + .dsp-row { border-top: 1px solid rgba(42,49,64,.4); }
+        .dsp-row span { font-size: 13px; color: var(--dk-text); }
+
+        /* Toggle switch */
+        .toggle { position: relative; width: 40px; height: 22px; }
+        .toggle input { opacity: 0; width: 0; height: 0; }
+        .toggle .slider {
+            position: absolute; top: 0; left: 0; right: 0; bottom: 0;
+            background: var(--dk-border); border-radius: 22px; cursor: pointer;
+            transition: .25s;
+        }
+        .toggle .slider::before {
+            content: ''; position: absolute; width: 16px; height: 16px;
+            left: 3px; bottom: 3px; background: #fff; border-radius: 50%;
+            transition: .25s;
+        }
+        .toggle input:checked + .slider { background: var(--green-bright); }
+        .toggle input:checked + .slider::before { transform: translateX(18px); }
+
+        .monitor-actions { display: flex; gap: 12px; margin-top: auto; padding-top: 12px; }
+        .btn-recal {
+            flex: 1; padding: 12px; border-radius: 20px;
+            background: transparent; border: 1px solid var(--dk-border);
+            color: var(--dk-text); font-family: var(--font);
+            font-size: 13px; font-weight: 600; cursor: pointer;
+            display: flex; align-items: center; justify-content: center; gap: 6px;
+            transition: background .15s;
+        }
+        .btn-recal:hover { background: rgba(255,255,255,.04); }
+        .btn-recal svg { width: 14px; height: 14px; fill: currentColor; }
+        .btn-end {
+            flex: 1; padding: 12px; border-radius: 20px; border: none;
+            background: var(--green-bright); color: #fff;
+            font-family: var(--font); font-size: 13px; font-weight: 700;
+            cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px;
+            transition: background .15s;
+        }
+        .btn-end:hover { background: var(--green); }
+        .btn-end svg { width: 14px; height: 14px; fill: currentColor; }
+
+        /* New Light-Theme Monitor styles */
+        .btn-recal-new {
+            flex: 1; padding: 14px; border-radius: 24px;
+            background: transparent; border: 1.5px solid var(--green-bright);
+            color: var(--green-bright); font-family: var(--font);
+            font-size: 13px; font-weight: 700; cursor: pointer;
+            display: flex; align-items: center; justify-content: center; gap: 6px;
+            transition: background .15s;
+            text-decoration: none;
+        }
+        .btn-recal-new:hover { background: rgba(45, 164, 78, 0.05); }
+        .btn-recal-new svg { width: 14px; height: 14px; fill: currentColor; }
+
+        .btn-end-new {
+            flex: 1; padding: 14px; border-radius: 24px; border: none;
+            background: var(--green-bright); color: #fff;
+            font-family: var(--font); font-size: 13px; font-weight: 700;
+            cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px;
+            transition: background .15s;
+            box-shadow: 0 4px 12px rgba(45, 164, 78, 0.15);
+        }
+        .btn-end-new:hover { background: var(--green); }
+        .btn-end-new svg { width: 14px; height: 14px; fill: currentColor; }
+
+        .dev-cards-new {
+            display: flex; gap: 16px; width: 100%; margin-top: 16px;
+        }
+        .dev-card-new {
+            flex: 1; text-align: center;
+            background: #f1f3f9; border: none;
+            border-radius: 24px; padding: 18px 12px;
+        }
+        .dlabel-new {
+            font-size: 10px; font-weight: 800; letter-spacing: 1.5px;
+            color: #5a6270; margin-bottom: 6px;
+        }
+        .dvalue-new {
+            font-size: 22px; font-weight: 700; color: #1a1d21;
+        }
+
+        .alignment-label-new {
+            text-align: center; font-size: 10px; font-weight: 800;
+            letter-spacing: 2px; color: #5a6270; margin-top: 14px; margin-bottom: 6px;
+        }
+
+        /* ================================================================
+           SCREEN 4 — REPORT (light)
+           ================================================================ */
+        .report-content { padding: 48px 20px 20px; flex: 1; display: flex; flex-direction: column; }
+        .report-title { font-size: 20px; font-weight: 700; color: var(--lt-text); }
+        .report-meta { display: flex; justify-content: space-between; align-items: center; margin-top: 6px; }
+        .report-dur { font-size: 13px; color: var(--lt-text2); display: flex; align-items: center; gap: 4px; }
+        .report-dur svg { width: 14px; height: 14px; fill: var(--lt-text2); }
+        .badge-complete {
+            display: inline-flex; align-items: center; gap: 6px;
+            background: var(--green-light); border: 1px solid #aff5b4;
+            border-radius: 12px; padding: 3px 10px;
+            font-size: 10px; font-weight: 700; color: var(--green);
+        }
+        .badge-complete .bdot { width: 6px; height: 6px; border-radius: 50%; background: var(--green-bright); }
+
+        .kpi-grid {
+            display: grid; grid-template-columns: 1fr 1fr;
+            gap: 10px; width: 100%; margin-top: 16px;
+        }
+        .kpi-card {
+            background: var(--lt-card); border: 1px solid var(--lt-border);
+            border-radius: 12px; padding: 14px;
+        }
+        .kpi-head { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+        .kpi-head .kdot { width: 7px; height: 7px; border-radius: 50%; }
+        .kpi-head span { font-size: 12px; color: var(--lt-text2); font-weight: 500; }
+        .kpi-card .kval { font-size: 22px; font-weight: 700; color: var(--lt-text); }
+        .kpi-card .kval.red { color: var(--red); }
+        .kpi-card .kval.green { color: var(--green-bright); }
+        .kpi-head .kwarn { width: 14px; height: 14px; fill: var(--orange); margin-left: auto; }
+
+        .chart-section { margin-top: 16px; }
+        .chart-header {
+            display: flex; justify-content: space-between; align-items: center;
+            margin-bottom: 8px;
+        }
+        .chart-header span { font-size: 13px; font-weight: 700; color: var(--lt-text); }
+        .chart-legend { display: flex; gap: 12px; }
+        .chart-legend .leg { display: flex; align-items: center; gap: 4px; font-size: 10px; color: var(--lt-text2); }
+        .leg .ldot { width: 6px; height: 6px; border-radius: 50%; }
+
+        .chart-box {
+            width: 100%; height: 160px;
+            background: var(--lt-card); border: 1px solid var(--lt-border);
+            border-radius: 10px; overflow: hidden;
+        }
+        .chart-box svg { width: 100%; height: 100%; }
+
+        .report-actions { display: flex; flex-direction: column; gap: 8px; margin-top: auto; padding-top: 12px; }
+        .btn-rpt {
+            width: 100%; padding: 12px; border-radius: 20px;
+            font-family: var(--font); font-size: 13px; font-weight: 600;
+            cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px;
+            transition: all .15s;
+        }
+        .btn-rpt.outlined {
+            background: transparent; border: 1px solid var(--lt-border);
+            color: var(--lt-text);
+        }
+        .btn-rpt.outlined:hover { background: #f0f3f6; }
+        .btn-rpt.primary {
+            background: var(--green-bright); border: none; color: #fff;
+        }
+        .btn-rpt.primary:hover { background: var(--green); }
+        .btn-rpt svg { width: 14px; height: 14px; fill: currentColor; }
+
+        /* Bottom tab bar */
+        .tab-bar {
+            display: flex; border-top: 1px solid var(--lt-border);
+            background: var(--lt-card); padding: 6px 0;
+        }
+        .tab-item {
+            flex: 1; display: flex; flex-direction: column;
+            align-items: center; gap: 2px; cursor: pointer;
+            color: var(--lt-text3); padding: 6px 0;
+            transition: color .15s;
+        }
+        .tab-item.active { color: var(--green-bright); }
+        .tab-item svg { width: 18px; height: 18px; fill: currentColor; }
+        .tab-item span { font-size: 10px; font-weight: 600; }
+
+        /* ================================================================
+           ACTIVE STATE HIGHLIGHT — which screen is "live"
+           ================================================================ */
+        .screen-column .phone { transition: box-shadow .3s, transform .3s; }
+        .screen-column .phone.active-screen {
+            box-shadow: 0 0 0 2px var(--green-bright), 0 8px 32px rgba(0,0,0,.4);
+            transform: translateY(-4px);
+        }
+
+        /* ================================================================
+           SCROLLBAR
+           ================================================================ */
+        .phone-viewport::-webkit-scrollbar { width: 3px; }
+        .phone-viewport::-webkit-scrollbar-track { background: transparent; }
+        .phone-viewport::-webkit-scrollbar-thumb { background: rgba(128,128,128,.3); border-radius: 4px; }
+    </style>
+</head>
+<body>
+
+    <!-- ========== TOP BAR ========== -->
+    <header class="top-bar">
+        <h1><span class="dot"></span> Dental IMU — Test Console</h1>
+        <div style="display:flex;align-items:center;gap:16px;">
+            <div class="mode-toggle">
+                <button class="mode-btn active" id="mode-demo" onclick="setMode('demo')">Demo</button>
+                <button class="mode-btn" id="mode-ble" onclick="setMode('ble')">BLE Device</button>
+            </div>
+            <div class="ble-status">
+                <span class="indicator" id="ble-indicator"></span>
+                <span id="ble-status-text">Demo Mode</span>
+            </div>
+        </div>
+    </header>
+
+    <!-- ========== 4-SCREEN GRID ========== -->
+    <div class="screens-container">
+
+        <!-- SCREEN 1: CONNECT -->
+        <div class="screen-column">
+            <div class="screen-label">
+                <svg viewBox="0 0 24 24"><path d="M17.71 7.71L12 2h-1v7.59L6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 11 14.41V22h1l5.71-5.71-4.3-4.29 4.3-4.29zM13 5.83l1.88 1.88L13 9.59V5.83zm1.88 10.29L13 18.17v-3.76l1.88 1.88z"/></svg>
+                Connect Screen
+            </div>
+            <div class="phone light" id="phone-connect">
+                <div class="phone-viewport">
+                    <div class="connect-content">
+                        <div class="app-title">Dental Telemetry</div>
+                        <div class="bt-area">
+                            <div class="bt-icon-ring" id="bt-ring">
+                                <div class="bt-pulse-ring"></div>
+                                <div class="bt-pulse-ring"></div>
+                                <svg viewBox="0 0 24 24"><path d="M17.71 7.71L12 2h-1v7.59L6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 11 14.41V22h1l5.71-5.71-4.3-4.29 4.3-4.29zM13 5.83l1.88 1.88L13 9.59V5.83zm1.88 10.29L13 18.17v-3.76l1.88 1.88z"/></svg>
+                            </div>
+                            <h2>Dental IMU Monitor</h2>
+                            <p>Pair your clinical handpiece to begin live telemetry data stream.</p>
+                        </div>
+                        <button class="btn-scan" id="btn-scan" onclick="handleScan()">
+                            <svg viewBox="0 0 24 24"><path d="M17.71 7.71L12 2h-1v7.59L6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 11 14.41V22h1l5.71-5.71-4.3-4.29 4.3-4.29z"/></svg>
+                            <span id="scan-text">Scan for Devices</span>
+                        </button>
+                        <div class="device-section-label">DISCOVERED DEVICES</div>
+                        <div id="device-list">
+                            <div class="device-row" onclick="connectDevice('DentalTiltSensor')">
+                                <div class="dev-left">
+                                    <svg viewBox="0 0 24 24"><path d="M1 9l2 2c4.97-4.97 13.03-4.97 18 0l2-2C16.93 2.93 7.08 2.93 1 9zm8 8l3 3 3-3c-1.65-1.66-4.34-1.66-6 0zm-4-4l2 2c2.76-2.76 7.24-2.76 10 0l2-2C15.14 9.14 8.87 9.14 5 13z"/></svg>
+                                    <div>
+                                        <div class="dev-name">DentalTiltSensor</div>
+                                        <div class="dev-sub">READY TO PAIR</div>
+                                    </div>
+                                </div>
+                                <span class="dev-rssi">-42 dBm</span>
+                            </div>
+                            <div class="device-row disabled">
+                                <div class="dev-left">
+                                    <svg viewBox="0 0 24 24"><path d="M1 9l2 2c4.97-4.97 13.03-4.97 18 0l2-2C16.93 2.93 7.08 2.93 1 9zm8 8l3 3 3-3c-1.65-1.66-4.34-1.66-6 0zm-4-4l2 2c2.76-2.76 7.24-2.76 10 0l2-2C15.14 9.14 8.87 9.14 5 13z"/></svg>
+                                    <div>
+                                        <div class="dev-name">Unknown Device</div>
+                                        <div class="dev-sub">MAC: A4:C1:38...</div>
+                                    </div>
+                                </div>
+                                <span class="dev-rssi">-86 dBm</span>
+                            </div>
+                            <div class="device-row disabled">
+                                <div class="dev-left">
+                                    <svg viewBox="0 0 24 24"><path d="M1 9l2 2c4.97-4.97 13.03-4.97 18 0l2-2C16.93 2.93 7.08 2.93 1 9zm8 8l3 3 3-3c-1.65-1.66-4.34-1.66-6 0zm-4-4l2 2c2.76-2.76 7.24-2.76 10 0l2-2C15.14 9.14 8.87 9.14 5 13z"/></svg>
+                                    <div>
+                                        <div class="dev-name">Smart Watch</div>
+                                        <div class="dev-sub">Not supported</div>
+                                    </div>
+                                </div>
+                                <span class="dev-rssi">-91 dBm</span>
+                            </div>
+                        </div>
+                        <div class="footer-hint">
+                            <svg viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg>
+                            CHECK PERMISSIONS: BLUETOOTH, LOCATION
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- SCREEN 2: CALIBRATION -->
+        <div class="screen-column">
+            <div class="screen-label">
+                <svg viewBox="0 0 24 24"><path d="M12 8c-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4-1.79-4-4-4zm-7 7H3v4c0 1.1.9 2 2 2h4v-2H5v-4zM5 5h4V3H5c-1.1 0-2 .9-2 2v4h2V5zm14-2h-4v2h4v4h2V5c0-1.1-.9-2-2-2zm0 16h-4v2h4c1.1 0 2-.9 2-2v-4h-2v4z"/></svg>
+                Calibration Setup
+            </div>
+            <div class="phone light" id="phone-calibration">
+                <div class="phone-viewport">
+                    <div class="calibration-content">
+                        <div class="badge-imu"><span class="bdot"></span> DENTALTILTSENSOR</div>
+                        <div class="cal-title">Zero-Reference Setup</div>
+                        <div class="cal-desc">Hold handpiece at the target working angle, wait for readings to stabilize, then set the home position.</div>
+                        <div class="cal-canvas-wrap">
+                            <canvas id="cal-canvas" width="440" height="440"></canvas>
+                        </div>
+                        <button class="btn-home" onclick="setHome()">SET HOME POSITION</button>
+                        <button class="btn-cancel" onclick="goBack()">Cancel</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- SCREEN 3: MONITOR -->
+        <div class="screen-column">
+            <div class="screen-label">
+                <svg viewBox="0 0 24 24"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg>
+                Live Monitor
+            </div>
+            <div class="phone light" id="phone-monitor">
+                <div class="phone-viewport">
+                    <div class="monitor-content" style="padding: 24px 20px 20px; flex: 1; display: flex; flex-direction: column; height: 100%;">
+                        <!-- Upper centered target area -->
+                        <div style="flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; min-height: 260px;">
+                            <div class="monitor-canvas-wrap" style="margin: 0;">
+                                <canvas id="monitor-canvas" width="440" height="440"></canvas>
+                            </div>
+                            <div class="alignment-label-new">ALIGNMENT TARGET</div>
+                        </div>
+                        <!-- Lower metrics & controls area -->
+                        <div class="dev-cards-new">
+                            <div class="dev-card-new">
+                                <div class="dlabel-new">PITCH</div>
+                                <div class="dvalue-new" id="pitch-val">0.0°</div>
+                            </div>
+                            <div class="dev-card-new">
+                                <div class="dlabel-new">ROLL</div>
+                                <div class="dvalue-new" id="roll-val">0.0°</div>
+                            </div>
+                        </div>
+                        <div class="monitor-actions" style="display: flex; gap: 12px; width: 100%; padding-top: 20px;">
+                            <button class="btn-recal-new" onclick="recalibrate()">
+                                <svg viewBox="0 0 24 24"><path d="M17.65 6.35C16.2 4.9 14.21 4 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08c-.82 2.33-3.04 4-5.65 4-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>
+                                Recalibrate
+                            </button>
+                            <button class="btn-end-new" onclick="endSession()">
+                                <svg viewBox="0 0 24 24"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>
+                                End Session
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- SCREEN 4: REPORT -->
+        <div class="screen-column">
+            <div class="screen-label">
+                <svg viewBox="0 0 24 24"><path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-2 10H7v-2h10v2zm0-4H7V7h10v2zm0 8H7v-2h10v2z"/></svg>
+                Session Report
+            </div>
+            <div class="phone light" id="phone-report">
+                <div class="phone-viewport">
+                    <div class="report-content">
+                        <div class="report-title" id="rpt-title">Session Report - <span id="rpt-date"></span></div>
+                        <div class="report-meta">
+                            <div class="report-dur">
+                                <svg viewBox="0 0 24 24"><path d="M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zm.5-13H11v6l5.25 3.15.75-1.23-4.5-2.67z"/></svg>
+                                <span id="rpt-dur">Duration: 00:00</span>
+                            </div>
+                            <div class="badge-complete"><span class="bdot"></span> Session Complete</div>
+                        </div>
+                        <div class="kpi-grid">
+                            <div class="kpi-card">
+                                <div class="kpi-head">
+                                    <span class="kdot" style="background:var(--green-bright)"></span>
+                                    <span>Mean Error</span>
+                                </div>
+                                <div class="kval" id="rpt-mean">0.00°</div>
+                            </div>
+                            <div class="kpi-card">
+                                <div class="kpi-head">
+                                    <span class="kdot" style="background:var(--orange)"></span>
+                                    <span>Max Error</span>
+                                    <svg class="kwarn" viewBox="0 0 24 24"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></svg>
+                                </div>
+                                <div class="kval" id="rpt-max">0.00°</div>
+                            </div>
+                            <div class="kpi-card">
+                                <div class="kpi-head">
+                                    <span class="kdot" style="background:var(--green-bright)"></span>
+                                    <span>Green Zone</span>
+                                </div>
+                                <div class="kval green" id="rpt-green">100%</div>
+                            </div>
+                            <div class="kpi-card">
+                                <div class="kpi-head">
+                                    <span class="kdot" id="rpt-red-dot" style="background:var(--green-bright)"></span>
+                                    <span>Red Events</span>
+                                </div>
+                                <div class="kval" id="rpt-red">0</div>
+                            </div>
+                        </div>
+
+                        <div class="chart-section">
+                            <div class="chart-header">
+                                <span>Pitch and Roll Deviation</span>
+                                <div class="chart-legend">
+                                    <div class="leg"><span class="ldot" style="background:var(--green-bright)"></span> PITCH</div>
+                                    <div class="leg"><span class="ldot" style="background:var(--blue)"></span> ROLL</div>
+                                </div>
+                            </div>
+                            <div class="chart-box">
+                                <svg id="report-chart" viewBox="0 0 335 160" preserveAspectRatio="none"></svg>
+                            </div>
+                        </div>
+
+                        <div class="report-actions">
+                            <button class="btn-rpt outlined" onclick="exportReport()">
+                                <svg viewBox="0 0 24 24"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg>
+                                Export PDF
+                            </button>
+                            <button class="btn-rpt outlined" onclick="newSession()">
+                                <svg viewBox="0 0 24 24"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>
+                                New Session
+                            </button>
+                            <button class="btn-rpt primary" onclick="goHome()">
+                                <svg viewBox="0 0 24 24"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>
+                                Done
+                            </button>
+                        </div>
+                    </div>
+                    <div class="tab-bar">
+                        <div class="tab-item" onclick="goHome()">
+                            <svg viewBox="0 0 24 24"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>
+                            <span>Home</span>
+                        </div>
+                        <div class="tab-item active">
+                            <svg viewBox="0 0 24 24"><path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-2 10H7v-2h10v2zm0-4H7V7h10v2zm0 8H7v-2h10v2z"/></svg>
+                            <span>Reports</span>
+                        </div>
+                        <div class="tab-item">
+                            <svg viewBox="0 0 24 24"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg>
+                            <span>Settings</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ========== JAVASCRIPT ========== -->
+    <script>
+    /* ================================================================
+       STATE
+       ================================================================ */
+    const STATE = {
+        mode: 'demo',          // 'demo' | 'ble'
+        activeScreen: 0,       // 0=connect, 1=cal, 2=monitor, 3=report
+
+        // Filter state (mirrors firmware filter_context_t)
+        time: 0,
+        rawPitch: 0,
+        rawRoll: 0,
+        filteredPitch: 0,
+        filteredRoll: 0,
+        lastFilteredPitch: 0,
+        lastFilteredRoll: 0,
+        homePitch: 0,
+        homeRoll: 0,
+        homeSet: false,
+
+        isDrilling: false,
+        isFiltering: true,
+        filterAlpha: 0.10,
+
+        // Zone thresholds (from config.h)
+        greenThresh: 2.0,
+        redThresh: 5.0,
+
+        // Session recording
+        sessionActive: false,
+        sessionStart: 0,
+        sessionSamples: [],
+
+        // BLE
+        bleDevice: null,
+        bleChar: null,
+        bleConnected: false,
+    };
+
+    /* ================================================================
+       FIRMWARE CONSTANTS (from config.h)
+       ================================================================ */
+    const CONTRA_ANGLE_DEG = 22.5;
+    const ALPHA_NORMAL = 0.95;
+    const ALPHA_MOVING = 0.99;
+    const ALPHA_DRILLING = 0.98;
+    const BLE_SERVICE_UUID = '12345678-1234-1234-1234-1234567890ab';
+    const BLE_NOTIFY_UUID  = 'abcd1234-5678-1234-5678-abcdef123456';
+    const BLE_WRITE_UUID   = 'dcba4321-ba21-ba21-ba21-fedcba654321';
+
+    /* ================================================================
+       DOM REFERENCES
+       ================================================================ */
+    const phones = [
+        document.getElementById('phone-connect'),
+        document.getElementById('phone-calibration'),
+        document.getElementById('phone-monitor'),
+        document.getElementById('phone-report'),
+    ];
+    const calCanvas = document.getElementById('cal-canvas');
+    const monCanvas = document.getElementById('monitor-canvas');
+    const calCtx = calCanvas.getContext('2d');
+    const monCtx = monCanvas.getContext('2d');
+
+    /* ================================================================
+       MODE SWITCHING
+       ================================================================ */
+    function setMode(mode) {
+        STATE.mode = mode;
+        document.getElementById('mode-demo').classList.toggle('active', mode === 'demo');
+        document.getElementById('mode-ble').classList.toggle('active', mode === 'ble');
+        if (mode === 'demo') {
+            document.getElementById('ble-status-text').textContent = 'Demo Mode';
+            document.getElementById('ble-indicator').classList.remove('connected');
+        } else {
+            if (STATE.bleConnected) {
+                document.getElementById('ble-status-text').textContent = 'Connected: ' + (STATE.bleDevice ? STATE.bleDevice.name : 'Device');
+                document.getElementById('ble-indicator').classList.add('connected');
+            } else {
+                document.getElementById('ble-status-text').textContent = 'Disconnected';
+                document.getElementById('ble-indicator').classList.remove('connected');
+            }
+        }
+    }
+
+    /* ================================================================
+       SCREEN NAVIGATION
+       ================================================================ */
+    function setActiveScreen(idx) {
+        STATE.activeScreen = idx;
+        phones.forEach((p, i) => {
+            p.classList.toggle('active-screen', i === idx);
+        });
+    }
+
+    function handleScan() {
+        const btn = document.getElementById('btn-scan');
+        const txt = document.getElementById('scan-text');
+        txt.textContent = 'Scanning...';
+        btn.style.background = 'var(--red)';
+        setTimeout(() => {
+            txt.textContent = 'Scan for Devices';
+            btn.style.background = '';
+        }, 3000);
+    }
+
+    function connectDevice(name) {
+        if (STATE.mode === 'ble') {
+            connectBLE();
+        } else {
+            // Demo mode — go straight to calibration
+            setActiveScreen(1);
+            startCalibrationLoop();
+        }
+    }
+
+    function setHome() {
+        STATE.homePitch = STATE.filteredPitch;
+        STATE.homeRoll = STATE.filteredRoll;
+        STATE.homeSet = true;
+
+        // Send HOME command via BLE if connected
+        if (STATE.bleConnected && STATE.bleWriteChar) {
+            const enc = new TextEncoder();
+            STATE.bleWriteChar.writeValue(enc.encode('HOME')).catch(() => {});
+        }
+
+        setActiveScreen(2);
+        startSession();
+    }
+
+    function recalibrate() {
+        setActiveScreen(1);
+        startCalibrationLoop();
+    }
+
+    function goBack() {
+        setActiveScreen(0);
+    }
+
+    function goHome() {
+        setActiveScreen(0);
+    }
+
+    function newSession() {
+        setActiveScreen(1);
+        startCalibrationLoop();
+    }
+
+    /* ================================================================
+       SESSION MANAGEMENT
+       ================================================================ */
+    function startSession() {
+        STATE.sessionActive = true;
+        STATE.sessionStart = Date.now();
+        STATE.sessionSamples = [];
+
+        // Send START via BLE
+        if (STATE.bleConnected && STATE.bleWriteChar) {
+            STATE.bleWriteChar.writeValue(new TextEncoder().encode('START')).catch(() => {});
+        }
+    }
+
+    function endSession() {
+        STATE.sessionActive = false;
+
+        // Send STOP via BLE
+        if (STATE.bleConnected && STATE.bleWriteChar) {
+            STATE.bleWriteChar.writeValue(new TextEncoder().encode('STOP')).catch(() => {});
+        }
+
+        computeReport();
+        setActiveScreen(3);
+    }
+
+    /* ================================================================
+       REPORT COMPUTATION
+       ================================================================ */
+    function computeReport() {
+        const samples = STATE.sessionSamples;
+        const dur = Math.round((Date.now() - STATE.sessionStart) / 1000);
+
+        let totalErr = 0, maxErr = 0, greenCount = 0, redEvents = 0, inRed = false;
+        samples.forEach(s => {
+            const err = Math.sqrt(s.dp * s.dp + s.dr * s.dr);
+            totalErr += err;
+            if (err > maxErr) maxErr = err;
+            if (err <= STATE.greenThresh) greenCount++;
+            if (err > STATE.redThresh) { if (!inRed) { redEvents++; inRed = true; } }
+            else inRed = false;
+        });
+        const meanErr = samples.length ? totalErr / samples.length : 0;
+        const greenPct = samples.length ? (greenCount / samples.length) * 100 : 100;
+
+        // Fill report UI
+        const now = new Date();
+        document.getElementById('rpt-date').textContent = now.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+        document.getElementById('rpt-dur').textContent = `Duration: ${fmtDur(dur)}`;
+        document.getElementById('rpt-mean').textContent = `${meanErr.toFixed(2)}°`;
+        document.getElementById('rpt-max').textContent = `${maxErr.toFixed(2)}°`;
+        document.getElementById('rpt-green').textContent = `${greenPct.toFixed(1)}%`;
+        document.getElementById('rpt-red').textContent = redEvents;
+        document.getElementById('rpt-red-dot').style.background = redEvents > 0 ? 'var(--red)' : 'var(--green-bright)';
+
+        drawReportChart(samples);
+    }
+
+    function exportReport() {
+        const samples = STATE.sessionSamples;
+        const dur = Math.round((Date.now() - STATE.sessionStart) / 1000);
+
+        let totalErr = 0, maxErr = 0, greenCount = 0, redEvents = 0, inRed = false;
+        samples.forEach(s => {
+            const err = Math.sqrt(s.dp * s.dp + s.dr * s.dr);
+            totalErr += err;
+            if (err > maxErr) maxErr = err;
+            if (err <= STATE.greenThresh) greenCount++;
+            if (err > STATE.redThresh) { if (!inRed) { redEvents++; inRed = true; } }
+            else inRed = false;
+        });
+        const meanErr = samples.length ? totalErr / samples.length : 0;
+        const greenPct = samples.length ? (greenCount / samples.length) * 100 : 100;
+
+        let statusClass = 'status-pass';
+        let statusText = 'EXCELLENT PRECISION';
+        if (greenPct < 75) {
+            statusClass = 'status-fail';
+            statusText = 'POOR ALIGNMENT / ACTION REQUIRED';
+        } else if (greenPct < 90) {
+            statusClass = 'status-warn';
+            statusText = 'MODERATE PRECISION / MONITOR';
+        }
+
+        const now = new Date();
+        const dateStr = now.toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' });
+        const chartSvg = document.getElementById('report-chart').outerHTML;
+
+        const htmlTemplate = `<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>Dental Handpiece Alignment Report</title>
+    <style>
+        body { font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; color: #333; margin: 40px; line-height: 1.6; }
+        .header { border-bottom: 2px solid #2da44e; padding-bottom: 20px; margin-bottom: 30px; }
+        .header h1 { margin: 0; color: #1a7f37; font-size: 24px; }
+        .meta-table { width: 100%; margin-bottom: 30px; border-collapse: collapse; }
+        .meta-table td { padding: 8px 12px; border-bottom: 1px solid #eee; }
+        .meta-table td.label { font-weight: bold; color: #666; width: 30%; }
+        .metrics-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 20px; margin-bottom: 30px; }
+        .metric-card { border: 1px solid #e2e6ea; border-radius: 8px; padding: 20px; text-align: center; background: #fafbfc; }
+        .metric-card.highlight { background: #dafbe1; border-color: #2da44e; }
+        .metric-card .value { font-size: 28px; font-weight: bold; margin-bottom: 5px; color: #1a1d21; }
+        .metric-card.highlight .value { color: #1a7f37; }
+        .metric-card .label { font-size: 11px; color: #666; text-transform: uppercase; letter-spacing: 1px; }
+        .status-box { padding: 15px; border-radius: 8px; text-align: center; font-weight: bold; margin-bottom: 30px; font-size: 16px; }
+        .status-pass { background-color: #dafbe1; color: #1a7f37; border: 1px solid #2da44e; }
+        .status-warn { background-color: #fff8c5; color: #9a6700; border: 1px solid #d29922; }
+        .status-fail { background-color: #ffebe9; color: #cf222e; border: 1px solid #cf222e; }
+        .chart-section { margin-top: 30px; margin-bottom: 30px; }
+        .chart-section h3 { font-size: 16px; margin-bottom: 10px; color: #1a1d21; }
+        .chart-box { border: 1px solid #e2e6ea; border-radius: 8px; padding: 15px; background: #fff; }
+        .chart-box svg { width: 100%; height: auto; max-height: 200px; }
+        .footer { font-size: 11px; color: #999; margin-top: 50px; border-top: 1px solid #eee; padding-top: 20px; text-align: center; }
+        @media print {
+            body { margin: 0; }
+        }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1>Dental Handpiece Alignment Report</h1>
+        <p>Precision Telemetry Analysis</p>
+    </div>
+    
+    <div class="status-box ${statusClass}">
+        Session Status: ${statusText} (${greenPct.toFixed(1)}% In Green Zone)
+    </div>
+
+    <table class="meta-table">
+        <tr>
+            <td class="label">Date & Time</td>
+            <td>${dateStr}</td>
+        </tr>
+        <tr>
+            <td class="label">Session Duration</td>
+            <td>${fmtDur(dur)}</td>
+        </tr>
+        <tr>
+            <td class="label">Total Samples</td>
+            <td>${samples.length}</td>
+        </tr>
+    </table>
+
+    <div class="metrics-grid">
+        <div class="metric-card highlight">
+            <div class="value">${greenPct.toFixed(1)}%</div>
+            <div class="label">Green Zone Accuracy</div>
+        </div>
+        <div class="metric-card">
+            <div class="value">${meanErr.toFixed(2)}°</div>
+            <div class="label">Average Deviation</div>
+        </div>
+        <div class="metric-card">
+            <div class="value">${maxErr.toFixed(2)}°</div>
+            <div class="label">Max Deviation</div>
+        </div>
+        <div class="metric-card">
+            <div class="value">${redEvents}</div>
+            <div class="label">Target Breaches (Red Zone)</div>
+        </div>
+    </div>
+
+    <div class="chart-section">
+        <h3>Pitch and Roll Deviation</h3>
+        <div class="chart-box">
+            ${chartSvg}
+        </div>
+    </div>
+
+    <div class="footer">
+        Generated by DentalIMU Test Console. Local Web BLE Telemetry.
+    </div>
+</body>
+</html>`;
+
+        const blob = new Blob([htmlTemplate], { type: 'text/html' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `dental_imu_report_${Math.round(Date.now()/1000)}.html`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+    }
+
+    function fmtDur(s) {
+        const m = Math.floor(s / 60);
+        const sec = s % 60;
+        return `${String(m).padStart(2,'0')}:${String(sec).padStart(2,'0')}`;
+    }
+
+    /* ================================================================
+       REPORT CHART
+       ================================================================ */
+    function drawReportChart(samples) {
+        const svg = document.getElementById('report-chart');
+        svg.innerHTML = '';
+        const W = 335, H = 160, PL = 36, PB = 16;
+        const cw = W - PL, ch = H - PB;
+
+        // Grid
+        [-5, -2, 0, 2, 5].forEach(v => {
+            const ratio = (v + 5) / 10;
+            const y = ch - ratio * ch;
+            const line = svgEl('line', { x1: PL, y1: y, x2: W, y2: y,
+                stroke: v === 0 ? '#d0d7de' : '#e8ecf0', 'stroke-width': 1 });
+            if (v === 2 || v === -2) {
+                line.setAttribute('stroke', 'rgba(45,164,78,.25)');
+                line.setAttribute('stroke-dasharray', '4,4');
+            }
+            svg.appendChild(line);
+            const txt = svgEl('text', { x: PL - 6, y: y + 3, fill: '#8b95a2', 'font-size': 9, 'text-anchor': 'end' });
+            txt.textContent = `${v}°`;
+            svg.appendChild(txt);
+        });
+
+        if (!samples.length) return;
+
+        const step = Math.max(1, Math.floor(samples.length / 100));
+        const pts = samples.filter((_,i) => i % step === 0);
+
+        let pitchPts = [], rollPts = [], redPts = [];
+        pts.forEach((s, i) => {
+            const xr = i / (pts.length - 1 || 1);
+            const x = PL + xr * cw;
+            const py = ch - ((s.dp + 5) / 10) * ch;
+            const ry = ch - ((s.dr + 5) / 10) * ch;
+            pitchPts.push(`${x},${py}`);
+            rollPts.push(`${x},${ry}`);
+            const err = Math.sqrt(s.dp*s.dp + s.dr*s.dr);
+            if (err > STATE.redThresh && i % 8 === 0) redPts.push({ x, y: py });
+        });
+
+        svg.appendChild(svgEl('polyline', { fill: 'none', stroke: '#2da44e', 'stroke-width': 1.5, points: pitchPts.join(' ') }));
+        svg.appendChild(svgEl('polyline', { fill: 'none', stroke: '#0969da', 'stroke-width': 1.5, points: rollPts.join(' ') }));
+        redPts.forEach(p => {
+            svg.appendChild(svgEl('circle', { cx: p.x, cy: p.y, r: 3.5, fill: 'none', stroke: '#cf222e', 'stroke-width': 1 }));
+            svg.appendChild(svgEl('circle', { cx: p.x, cy: p.y, r: 1.5, fill: '#cf222e' }));
+        });
+
+        // Axis labels
+        const t0 = svgEl('text', { x: PL, y: H - 2, fill: '#8b95a2', 'font-size': 8, 'text-anchor': 'start' });
+        t0.textContent = '0:00';
+        svg.appendChild(t0);
+        const dur = Math.round((Date.now() - STATE.sessionStart) / 1000);
+        const tn = svgEl('text', { x: W - 4, y: H - 2, fill: '#8b95a2', 'font-size': 8, 'text-anchor': 'end' });
+        tn.textContent = fmtDur(dur);
+        svg.appendChild(tn);
+    }
+
+    function svgEl(tag, attrs) {
+        const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+        for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+        return el;
+    }
+
+    /* ================================================================
+       TELEMETRY SIMULATION (matches firmware math model)
+       ================================================================ */
+    /* ================================================================
+       UNIFIED MAIN LOOP
+       ================================================================ */
+    let mainInterval = null;
+
+    function mainLoop() {
+        // 1. Simulate IMU if in Demo Mode
+        simulateIMU();
+
+        // 2. Compute relative deviation
+        const dp = STATE.filteredPitch - STATE.homePitch;
+        const dr = STATE.filteredRoll - STATE.homeRoll;
+
+        // 3. Update Calibration Target (Screen 1)
+        drawTarget(calCtx, calCanvas, STATE.filteredPitch, STATE.filteredRoll, false);
+
+        // 4. Update Monitor Target & Values (Screen 2)
+        drawTarget(monCtx, monCanvas, dp, dr, false); // Light target for light theme
+
+        const pitchEl = document.getElementById('pitch-val');
+        const rollEl = document.getElementById('roll-val');
+        if (pitchEl) pitchEl.textContent = `${dp.toFixed(1)}°`;
+        if (rollEl) rollEl.textContent = `${dr.toFixed(1)}°`;
+
+        const drillingBadge = document.getElementById('drilling-badge');
+        if (drillingBadge) drillingBadge.classList.toggle('visible', STATE.isDrilling);
+
+        // 5. Record samples if session is active
+        if (STATE.sessionActive) {
+            STATE.sessionSamples.push({ dp, dr, t: Date.now() - STATE.sessionStart });
+        }
+    }
+
+    function simulateIMU() {
+        if (STATE.mode !== 'demo') return; // Only simulate in Demo Mode
+
+        STATE.time += 0.04;
+        const t = STATE.time;
+
+        // Base motion: breathing tremor + slow hand drift (matches firmware Step 5 model)
+        let slowPitch = Math.sin(t * 0.8) * 1.5 + Math.sin(t * 2.5) * 0.3;
+        let slowRoll  = Math.sin(t * 0.6 + 1.0) * 2.0 + Math.sin(t * 3.1) * 0.4;
+
+        STATE.rawPitch = slowPitch;
+        STATE.rawRoll = slowRoll;
+
+        // Add drilling vibration noise (matches firmware Step 6 model)
+        if (STATE.isDrilling) {
+            STATE.rawPitch += (Math.random() - 0.5) * 6.0;
+            STATE.rawRoll  += (Math.random() - 0.5) * 6.0;
+        }
+
+        // EMA low-pass filter (matches firmware complementary filter accel blend)
+        if (STATE.isFiltering) {
+            STATE.filteredPitch = STATE.filterAlpha * STATE.rawPitch + (1 - STATE.filterAlpha) * STATE.lastFilteredPitch;
+            STATE.filteredRoll  = STATE.filterAlpha * STATE.rawRoll  + (1 - STATE.filterAlpha) * STATE.lastFilteredRoll;
+        } else {
+            STATE.filteredPitch = STATE.rawPitch;
+            STATE.filteredRoll  = STATE.rawRoll;
+        }
+
+        STATE.lastFilteredPitch = STATE.filteredPitch;
+        STATE.lastFilteredRoll = STATE.filteredRoll;
+    }
+
+    // Legacy support functions - no longer needed with unified loop
+    function startCalibrationLoop() {}
+    function startMonitorLoop() {}
+    function stopSim() {}
+    function startParallelMonitor() {}
+
+    /* ================================================================
+       TARGET CANVAS DRAWING
+       ================================================================ */
+    function drawTarget(ctx, canvas, pitch, roll, isDark) {
+        const w = canvas.width;
+        const h = canvas.height;
+        const cx = w / 2;
+        const cy = h / 2;
+        const maxR = w / 2 - 4;
+        const scope = isDark ? 6.0 : 12.0;
+        const dpr = 2; // canvas is 2x for retina
+
+        ctx.clearRect(0, 0, w, h);
+
+        // Background fill
+        if (isDark) {
+            ctx.fillStyle = '#0d1117';
+            ctx.beginPath(); ctx.arc(cx, cy, maxR + 2, 0, Math.PI * 2); ctx.fill();
+        }
+
+        const borderColor = isDark ? '#2a3140' : '#c9d1d9';
+        const greenColor  = isDark ? 'rgba(45,164,78,.35)' : 'rgba(26,127,55,.3)';
+        const redColor    = isDark ? 'rgba(207,34,46,.2)' : 'rgba(207,34,46,.2)';
+        const crossColor  = isDark ? 'rgba(42,49,64,.5)' : 'rgba(201,209,217,.6)';
+
+        ctx.lineWidth = dpr;
+
+        // Outer ring
+        ctx.strokeStyle = borderColor;
+        ctx.beginPath(); ctx.arc(cx, cy, maxR, 0, Math.PI * 2); ctx.stroke();
+
+        // Red zone ring
+        const rRed = (STATE.redThresh / scope) * maxR;
+        ctx.strokeStyle = redColor;
+        ctx.beginPath(); ctx.arc(cx, cy, rRed, 0, Math.PI * 2); ctx.stroke();
+
+        // Green zone ring
+        const rGreen = (STATE.greenThresh / scope) * maxR;
+        ctx.strokeStyle = greenColor;
+        ctx.beginPath(); ctx.arc(cx, cy, rGreen, 0, Math.PI * 2); ctx.stroke();
+
+        // Crosshairs
+        ctx.strokeStyle = crossColor;
+        ctx.beginPath();
+        ctx.moveTo(cx - maxR, cy); ctx.lineTo(cx + maxR, cy);
+        ctx.moveTo(cx, cy - maxR); ctx.lineTo(cx, cy + maxR);
+        ctx.stroke();
+
+        // Bubble position
+        const normRoll  = Math.max(-1, Math.min(1, roll / scope));
+        const normPitch = Math.max(-1, Math.min(1, pitch / scope));
+        const bx = cx + normRoll * (maxR - 20);
+        const by = cy - normPitch * (maxR - 20);
+
+        // Deviation magnitude for color
+        const dev = Math.sqrt(pitch * pitch + roll * roll);
+        let color, glowColor;
+        if (dev > STATE.redThresh) {
+            color = '#cf222e'; glowColor = 'rgba(207,34,46,.2)';
+        } else if (dev > STATE.greenThresh) {
+            color = '#d29922'; glowColor = 'rgba(210,153,34,.2)';
+        } else {
+            color = '#2da44e'; glowColor = 'rgba(45,164,78,.2)';
+        }
+
+        // Glow
+        ctx.fillStyle = glowColor;
+        ctx.beginPath(); ctx.arc(bx, by, 36, 0, Math.PI * 2); ctx.fill();
+
+        // Bubble
+        ctx.fillStyle = color;
+        ctx.beginPath(); ctx.arc(bx, by, 18, 0, Math.PI * 2); ctx.fill();
+    }
+
+    /* ================================================================
+       TOGGLE HANDLERS
+       ================================================================ */
+    function onDrillingToggle() {
+        STATE.isDrilling = document.getElementById('toggle-drilling').checked;
+    }
+    function onFilterToggle() {
+        STATE.isFiltering = document.getElementById('toggle-filter').checked;
+    }
+
+    /* ================================================================
+       WEB BLUETOOTH (for real device testing)
+       ================================================================ */
+    async function connectBLE() {
+        if (!navigator.bluetooth) {
+            alert('Web Bluetooth API is not available in this browser. Use Chrome on desktop or Android.');
+            return;
+        }
+        try {
+            document.getElementById('ble-status-text').textContent = 'Scanning...';
+             const device = await navigator.bluetooth.requestDevice({
+                 filters: [{ name: 'DentalTiltSensor' }],
+                 optionalServices: [BLE_SERVICE_UUID]
+             });
+            STATE.bleDevice = device;
+            document.getElementById('ble-status-text').textContent = 'Connecting...';
+
+            const server = await device.gatt.connect();
+            const service = await server.getPrimaryService(BLE_SERVICE_UUID);
+            const notifyChar = await service.getCharacteristic(BLE_NOTIFY_UUID);
+
+            // Try to get write characteristic
+            try {
+                STATE.bleWriteChar = await service.getCharacteristic(BLE_WRITE_UUID);
+            } catch (_) {
+                STATE.bleWriteChar = null;
+            }
+
+            STATE.bleChar = notifyChar;
+            STATE.bleConnected = true;
+
+            document.getElementById('ble-status-text').textContent = 'Connected: ' + device.name;
+            document.getElementById('ble-indicator').classList.add('connected');
+
+            // Listen for notifications
+            await notifyChar.startNotifications();
+            notifyChar.addEventListener('characteristicvaluechanged', handleBLEData);
+
+            // Handle disconnect
+            device.addEventListener('gattserverdisconnected', () => {
+                STATE.bleConnected = false;
+                document.getElementById('ble-status-text').textContent = 'Disconnected';
+                document.getElementById('ble-indicator').classList.remove('connected');
+            });
+
+            // Go to calibration
+            setActiveScreen(1);
+            startCalibrationLoop();
+
+        } catch (err) {
+            console.error('BLE Error:', err);
+            document.getElementById('ble-status-text').textContent = 'Connection failed';
+        }
+    }
+
+    function handleBLEData(event) {
+        const data = event.target.value;
+        let pitch = 0, roll = 0, dp = 0, dr = 0, zone = 0, moving = false, drilling = false, conf = 100;
+
+        try {
+            // Decode as string first to detect string formats
+            const str = new TextDecoder().decode(data).trim();
+            const looksLikeString = /^[\{\d\-\.\,]/.test(str);
+            
+            if (looksLikeString && (str.includes(',') || str.startsWith('{'))) {
+                // Parse as string (JSON or CSV)
+                if (str.startsWith('{')) {
+                    const json = JSON.parse(str);
+                    pitch = json.p || 0;
+                    roll = json.r || 0;
+                    dp = json.dp || 0;
+                    dr = json.dr || 0;
+                    zone = json.z || 0;
+                    moving = json.mv === 1;
+                    drilling = json.dr_flag === 1;
+                    conf = json.conf || 100;
+                } else {
+                     // CSV format (firmware sends tilt, pitch, roll or pitch, roll)
+                     const parts = str.split(',');
+                     if (parts.length >= 3) {
+                         pitch = parseFloat(parts[1]) || 0;
+                         roll = parseFloat(parts[2]) || 0;
+                         if (parts.length >= 5) {
+                             moving = parseInt(parts[3]) === 1;
+                             drilling = parseInt(parts[4]) === 1;
+                         }
+                     } else if (parts.length === 2) {
+                         pitch = parseFloat(parts[0]) || 0;
+                         roll = parseFloat(parts[1]) || 0;
+                     }
+                }
+            } else if (data.byteLength === 8) {
+                // Binary float format (2 floats = 8 bytes)
+                pitch = data.getFloat32(0, true);
+                roll = data.getFloat32(4, true);
+            } else {
+                console.warn('Unknown BLE payload format, length:', data.byteLength);
+                return;
+            }
+        } catch (err) {
+            console.warn('Parse error:', err);
+            return;
+        }
+
+        // Update state with real data
+        STATE.rawPitch = pitch;
+        STATE.rawRoll = roll;
+        STATE.filteredPitch = pitch;
+        STATE.filteredRoll = roll;
+        STATE.isDrilling = drilling;
+    }
+
+    /* ================================================================
+       INITIALIZATION & ANIMATION LOOP
+       ================================================================ */
+    function init() {
+        // Set initial date on report
+        const now = new Date();
+        document.getElementById('rpt-date').textContent = now.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+
+        // Draw empty targets
+        drawTarget(calCtx, calCanvas, 0, 0, false);
+        drawTarget(monCtx, monCanvas, 0, 0, false);
+
+        // Highlight connect screen
+        setActiveScreen(0);
+
+        // Start the single unified main loop
+        if (mainInterval) clearInterval(mainInterval);
+        mainInterval = setInterval(mainLoop, 20);
+    }
+
+    window.addEventListener('load', init);
+    </script>
+</body>
+</html>
